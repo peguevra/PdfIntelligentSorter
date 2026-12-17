@@ -139,7 +139,11 @@ def load_config() -> dict:
     }
 
 
-def read_pdf(pdf_path: Path, min_text_length: int) -> str:
+def read_pdf(
+    pdf_path: Path,
+    min_text_length: int,
+    keywords: list[str]
+) -> str:
     text = extract_pdf_text(pdf_path)
 
     actual_text = re.sub(
@@ -156,7 +160,10 @@ def read_pdf(pdf_path: Path, min_text_length: int) -> str:
     print("読み取り方法: OCR")
     logging.info("読み取り方法: OCR / %s", pdf_path.name)
 
-    return extract_pdf_text_ocr(pdf_path)
+    return extract_pdf_text_ocr(
+        pdf_path,
+        keywords
+    )
 
 
 def is_duplicate(source: Path, destination_dir: Path) -> bool:
@@ -189,7 +196,11 @@ def process_pdf(
             return
 
         # PDF読み取り
-        text = read_pdf(pdf_path, min_text_length)
+        text = read_pdf(
+            pdf_path,
+            min_text_length,
+            keywords
+        )
 
         # キーワード検索
         found_keywords = [
