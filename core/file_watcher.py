@@ -50,7 +50,7 @@ class PdfEventHandler(FileSystemEventHandler):
 
             print()
             print("=" * 60)
-            print(f"新規PDF検知: {path.name}")
+            print(f"PDF検知: {path.name}")
             print("=" * 60)
 
             self.process_callback(path)
@@ -76,7 +76,6 @@ class PdfEventHandler(FileSystemEventHandler):
             try:
                 stat = path.stat()
 
-                # 空ファイルの間は待機する
                 if stat.st_size == 0:
                     previous_state = None
                     stable_start = None
@@ -93,7 +92,6 @@ class PdfEventHandler(FileSystemEventHandler):
                 continue
 
             if current_state != previous_state:
-
                 previous_state = current_state
                 stable_start = time.monotonic()
 
@@ -101,18 +99,15 @@ class PdfEventHandler(FileSystemEventHandler):
                 stable_start is not None
                 and time.monotonic() - stable_start >= self.stable_seconds
             ):
-
                 return True
 
             time.sleep(0.5)
 
     def on_created(self, event):
-
         if not event.is_directory:
             self._schedule(event.src_path)
 
     def on_moved(self, event):
-
         if not event.is_directory:
             self._schedule(event.dest_path)
 
@@ -122,7 +117,7 @@ def start_watching(
     process_callback,
     stable_seconds: int
 ):
-    """フォルダ監視を開始する。"""
+    """既存PDFの処理と新規PDFの監視を開始する。"""
 
     if not watch_folder.exists():
         raise FileNotFoundError(
@@ -151,12 +146,41 @@ def start_watching(
 
     print()
     print("=" * 60)
-    print("フォルダ監視を開始しました")
-    print(f"監視対象: {watch_folder}")
-    print("終了するには Ctrl+C を押してください。")
+    print("PDF Intelligent Sorter")
     print("=" * 60)
 
     try:
+        # -------------------------------------------------
+        # 起動時の既存PDFを処理
+        # -------------------------------------------------
+
+        print()
+        print("起動時の既存PDFを確認しています...")
+
+        existing_pdfs = [
+            path
+            for path in watch_folder.iterdir()
+            if path.is_file() and path.suffix.lower() == ".pdf"
+        ]
+
+        print(f"既存PDF: {len(existing_pdfs)}件")
+
+        for pdf_path in existing_pdfs:
+            handler._schedule(str(pdf_path))
+
+        print("既存PDFを処理対象に登録しました。")
+
+        # -------------------------------------------------
+        # 新規PDFの監視
+        # -------------------------------------------------
+
+        print()
+        print("=" * 60)
+        print("フォルダ監視を開始しました")
+        print(f"監視対象: {watch_folder}")
+        print("終了するには Ctrl+C を押してください。")
+        print("=" * 60)
+
         while True:
             time.sleep(1)
 
