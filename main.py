@@ -9,6 +9,7 @@ from logging.handlers import RotatingFileHandler
 from core.pdf_reader import extract_pdf_text
 from core.ocr_reader import extract_pdf_text_ocr
 from core.file_watcher import start_watching
+from core.notifier import notify_success, notify_error
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -227,6 +228,9 @@ def process_pdf(
             ", ".join(found_keywords)
         )
 
+        # コピー成功通知
+        notify_success(pdf_path.name)
+
     except Exception as e:
         print(f"PDF処理エラー: {pdf_path.name} / {e}")
 
@@ -234,6 +238,9 @@ def process_pdf(
             "PDF処理エラー: %s",
             pdf_path.name
         )
+
+        # エラー通知
+        notify_error(pdf_path.name)
 
 
 def main():
