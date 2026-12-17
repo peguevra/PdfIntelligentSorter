@@ -1,3 +1,4 @@
+
 certifi==2026.11.20
 charset-normalizer==3.5.3
 colorama==0.4.6
@@ -26,3 +27,4 @@ tabulate==0.10.0
 tqdm==4.70.2
 urllib3==2.8.1
 watchdog==7.1.1
+windows-toasts==1.4.0
