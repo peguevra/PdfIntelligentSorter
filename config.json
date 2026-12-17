@@ -1,0 +1,9 @@
+
+{
+    "search_keywords": [
+        "新山"
+    ],
+    "input_folder": "Input",
+    "output_folder": "Output",
+    "min_text_length": 10
+}
