@@ -2,6 +2,7 @@
 from pathlib import Path
 import threading
 import time
+import logging
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -53,10 +54,17 @@ class PdfEventHandler(FileSystemEventHandler):
             print(f"PDF検知: {path.name}")
             print("=" * 60)
 
+            logging.info("PDF検知・安定確認完了: %s", path.name)
+
             self.process_callback(path)
 
-        except Exception as e:
-            print(f"監視処理エラー: {path.name} / {e}")
+        except Exception:
+            print(f"監視処理エラー: {path.name}")
+
+            logging.exception(
+                "監視処理エラー: %s",
+                path.name
+            )
 
         finally:
             with self._lock:
@@ -144,43 +152,34 @@ def start_watching(
 
     observer.start()
 
+    logging.info("フォルダ監視開始: %s", watch_folder)
+
+    print()
+    print("起動時の既存PDFを確認しています...")
+
+    existing_pdfs = [
+        path
+        for path in watch_folder.iterdir()
+        if path.is_file() and path.suffix.lower() == ".pdf"
+    ]
+
+    print(f"既存PDF: {len(existing_pdfs)}件")
+
+    logging.info("起動時の既存PDF: %d件", len(existing_pdfs))
+
+    for pdf_path in existing_pdfs:
+        handler._schedule(str(pdf_path))
+
+    print("既存PDFを処理対象に登録しました。")
+
     print()
     print("=" * 60)
-    print("PDF Intelligent Sorter")
+    print("フォルダ監視を開始しました")
+    print(f"監視対象: {watch_folder}")
+    print("終了するには Ctrl+C を押してください。")
     print("=" * 60)
 
     try:
-        # -------------------------------------------------
-        # 起動時の既存PDFを処理
-        # -------------------------------------------------
-
-        print()
-        print("起動時の既存PDFを確認しています...")
-
-        existing_pdfs = [
-            path
-            for path in watch_folder.iterdir()
-            if path.is_file() and path.suffix.lower() == ".pdf"
-        ]
-
-        print(f"既存PDF: {len(existing_pdfs)}件")
-
-        for pdf_path in existing_pdfs:
-            handler._schedule(str(pdf_path))
-
-        print("既存PDFを処理対象に登録しました。")
-
-        # -------------------------------------------------
-        # 新規PDFの監視
-        # -------------------------------------------------
-
-        print()
-        print("=" * 60)
-        print("フォルダ監視を開始しました")
-        print(f"監視対象: {watch_folder}")
-        print("終了するには Ctrl+C を押してください。")
-        print("=" * 60)
-
         while True:
             time.sleep(1)
 
@@ -188,8 +187,12 @@ def start_watching(
         print()
         print("監視終了処理中...")
 
+        logging.info("監視終了要求")
+
     finally:
         observer.stop()
         observer.join()
+
+        logging.info("フォルダ監視終了")
 
         print("監視を終了しました。")

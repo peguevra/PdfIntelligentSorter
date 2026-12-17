@@ -26,6 +26,8 @@ __pycache__/
 
 # ログファイル
 *.log
+Logs/*
+!Logs/.gitkeep
 
 # データベース
 *.db
