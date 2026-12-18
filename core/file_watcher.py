@@ -10,9 +10,15 @@ from watchdog.observers import Observer
 
 class PdfEventHandler(FileSystemEventHandler):
 
-    def __init__(self, process_callback, stable_seconds: int):
+    def __init__(
+        self,
+        process_callback,
+        stable_seconds: int,
+        stable_timeout_seconds: int
+    ):
         self.process_callback = process_callback
         self.stable_seconds = stable_seconds
+        self.stable_timeout_seconds = stable_timeout_seconds
         self._pending = set()
         self._lock = threading.Lock()
 
@@ -56,8 +62,20 @@ class PdfEventHandler(FileSystemEventHandler):
 
         previous_state = None
         stable_start = None
+        wait_start = time.monotonic()
 
         while True:
+
+            # 最大待機時間を確認
+            elapsed = time.monotonic() - wait_start
+
+            if elapsed >= self.stable_timeout_seconds:
+                logging.warning(
+                    "PDFファイル安定確認タイムアウト: %s / %d秒",
+                    path.name,
+                    self.stable_timeout_seconds
+                )
+                return False
 
             if not path.exists():
                 return False
@@ -65,6 +83,7 @@ class PdfEventHandler(FileSystemEventHandler):
             try:
                 stat = path.stat()
 
+                # PDFは0バイトの場合、安定と判断しない
                 if stat.st_size == 0:
                     previous_state = None
                     stable_start = None
@@ -98,9 +117,15 @@ class PdfEventHandler(FileSystemEventHandler):
 class ProcessedEventHandler(FileSystemEventHandler):
     """Processedへの追加・移動イベントだけを処理する。"""
 
-    def __init__(self, process_callback, stable_seconds: int):
+    def __init__(
+        self,
+        process_callback,
+        stable_seconds: int,
+        stable_timeout_seconds: int
+    ):
         self.process_callback = process_callback
         self.stable_seconds = stable_seconds
+        self.stable_timeout_seconds = stable_timeout_seconds
         self._pending = set()
         self._lock = threading.Lock()
 
@@ -152,8 +177,20 @@ class ProcessedEventHandler(FileSystemEventHandler):
 
         previous_state = None
         stable_start = None
+        wait_start = time.monotonic()
 
         while True:
+
+            # 最大待機時間を確認
+            elapsed = time.monotonic() - wait_start
+
+            if elapsed >= self.stable_timeout_seconds:
+                logging.warning(
+                    "Processedファイル安定確認タイムアウト: %s / %d秒",
+                    path.name,
+                    self.stable_timeout_seconds
+                )
+                return False
 
             if not path.exists():
                 return False
@@ -189,7 +226,8 @@ def start_watching(
     processed_folder: Path,
     pdf_callback,
     processed_callback,
-    stable_seconds: int
+    stable_seconds: int,
+    stable_timeout_seconds: int
 ):
     """Input複数フォルダとProcessedフォルダの監視を開始する。"""
 
@@ -212,7 +250,8 @@ def start_watching(
 
             handler = PdfEventHandler(
                 pdf_callback,
-                stable_seconds
+                stable_seconds,
+                stable_timeout_seconds
             )
 
             observer = Observer()
@@ -231,7 +270,8 @@ def start_watching(
         # Processed側の監視
         processed_handler = ProcessedEventHandler(
             processed_callback,
-            stable_seconds
+            stable_seconds,
+            stable_timeout_seconds
         )
 
         processed_observer = Observer()
@@ -287,6 +327,7 @@ def start_watching(
 
         print(f"Processed監視: {processed_folder}")
         print("Processedは起動後の追加・移動ファイルのみ処理します。")
+        print(f"ファイル安定確認タイムアウト: {stable_timeout_seconds}秒")
         print("終了するには Ctrl+C を押してください。")
         print("=" * 60)
 

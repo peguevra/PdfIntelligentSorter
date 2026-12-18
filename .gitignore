@@ -45,3 +45,6 @@ Logs/*
 # OS関連
 .DS_Store
 Thumbs.db
+
+#　本番用config.jsonはGit管理しない
+config.json

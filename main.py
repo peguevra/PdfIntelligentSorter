@@ -152,6 +152,20 @@ def load_config() -> dict:
             "file_stable_secondsは1以上にしてください。"
         )
 
+    stable_timeout_seconds = config.get(
+        "file_stable_timeout_seconds",
+        300
+    )
+
+    if (
+        not isinstance(stable_timeout_seconds, int)
+        or isinstance(stable_timeout_seconds, bool)
+        or stable_timeout_seconds < 1
+    ):
+        raise ValueError(
+            "file_stable_timeout_secondsは1以上の整数にしてください。"
+        )
+
     # 各フォルダの重複・競合を防止
     all_dirs = watch_dirs + [processed_dir, output_dir]
     normalized_dirs = [str(path).casefold() for path in all_dirs]
@@ -167,7 +181,8 @@ def load_config() -> dict:
         "processed_dir": processed_dir,
         "output_dir": output_dir,
         "min_text_length": min_text_length,
-        "stable_seconds": stable_seconds
+        "stable_seconds": stable_seconds,
+        "stable_timeout_seconds": stable_timeout_seconds
     }
 
 
@@ -385,6 +400,7 @@ def main():
     output_dir = config["output_dir"]
     min_text_length = config["min_text_length"]
     stable_seconds = config["stable_seconds"]
+    stable_timeout_seconds = config["stable_timeout_seconds"]
 
     print(f"検索対象: {', '.join(keywords)}")
 
@@ -396,9 +412,14 @@ def main():
 
     print(f"Processed: {processed_dir}")
     print(f"出力先: {output_dir}")
+    print(f"ファイル安定確認タイムアウト: {stable_timeout_seconds}秒")
 
     logging.info("Processed: %s", processed_dir)
     logging.info("出力先: %s", output_dir)
+    logging.info(
+        "ファイル安定確認タイムアウト: %d秒",
+        stable_timeout_seconds
+    )
 
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -447,7 +468,8 @@ def main():
             processed_dir,
             pdf_callback,
             processed_callback,
-            stable_seconds
+            stable_seconds,
+            stable_timeout_seconds
         )
 
     except Exception:

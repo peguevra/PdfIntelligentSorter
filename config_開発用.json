@@ -1,0 +1,15 @@
+
+{
+    "search_keywords": [
+        "新山"
+    ],
+    "watch_folders": [
+        "C:\\Users\\sr01\\Desktop\\MACRO\\Python\\PdfSorter\\Input",
+        "C:\\Users\\sr01\\Desktop\\MACRO\\Python\\PdfSorter\\Input2"
+    ],
+    "processed_folder": "C:\\Users\\sr01\\Desktop\\MACRO\\Python\\PdfSorter\\Processed",
+    "output_folder": "C:\\Users\\sr01\\Desktop\\MACRO\\Python\\PdfSorter\\Output",
+    "min_text_length": 10,
+    "file_stable_seconds": 3,
+    "file_stable_timeout_seconds": 5
+}
