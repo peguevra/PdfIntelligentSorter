@@ -10,16 +10,21 @@ import pymupdf
 from rapidocr import RapidOCR
 
 
-# OCRエンジン生成時間を計測
+# ============================================================
+# OCRエンジン
+# ============================================================
+
 _engine_init_started = time.perf_counter()
 _ocr_engine = RapidOCR()
 _engine_init_seconds = time.perf_counter() - _engine_init_started
 
 
-# OCR要求を受け取るキュー
+# ============================================================
+# OCR専用キュー
+# ============================================================
+
 _ocr_queue = queue.Queue()
 
-# OCRワーカーの管理
 _worker_lock = threading.Lock()
 _worker_started = False
 
@@ -38,6 +43,7 @@ def _ocr_worker():
     while True:
 
         task = _ocr_queue.get()
+        future = None
 
         try:
             image_bytes, pdf_name, page_number, future = task
@@ -115,10 +121,11 @@ def _ocr_worker():
             )
 
             # 呼び出し元へ結果を返す
-            future.set_result((
-                ocr_result,
-                ocr_seconds
-            ))
+            if future is not None and not future.done():
+                future.set_result((
+                    ocr_result,
+                    ocr_seconds
+                ))
 
         except Exception as e:
 
@@ -127,7 +134,7 @@ def _ocr_worker():
             )
 
             # 呼び出し元へ例外を返す
-            if not future.done():
+            if future is not None and not future.done():
                 future.set_exception(e)
 
         finally:
@@ -152,6 +159,8 @@ def _start_ocr_worker():
 
         worker.start()
         _worker_started = True
+
+        logging.info("OCR専用ワーカー起動要求")
 
 
 def _submit_ocr(
@@ -184,7 +193,9 @@ def _submit_ocr(
     # OCRワーカーから結果が返るまで待つ
     ocr_result, ocr_seconds = future.result()
 
-    wait_seconds = time.perf_counter() - queued_at - ocr_seconds
+    wait_seconds = (
+        time.perf_counter() - queued_at - ocr_seconds
+    )
 
     return (
         ocr_result,
@@ -192,6 +203,10 @@ def _submit_ocr(
         max(0.0, wait_seconds)
     )
 
+
+# ============================================================
+# PDF OCR処理
+# ============================================================
 
 def extract_pdf_text_ocr(
     pdf_path: str | Path,
@@ -205,21 +220,25 @@ def extract_pdf_text_ocr(
     ・OCR内部の3段階の処理時間を記録する
     ・初回推論と通常推論を区別する
     ・OCRエンジンを専用キューで直列実行する
-    ・指定されたキーワードをすべて検出したらOCRを終了する
+    ・指定キーワードのいずれか1つを検出したらOCRを終了する
     """
 
     path = Path(pdf_path)
 
     if not path.exists():
-        raise FileNotFoundError(f"PDFが見つかりません: {path}")
+        raise FileNotFoundError(
+            f"PDFが見つかりません: {path}"
+        )
 
     results = []
+
     total_started = time.perf_counter()
     processed_pages = 0
 
     # キーワードが指定されていない場合は全ページ処理
     search_keywords = [
-        keyword for keyword in (keywords or [])
+        keyword
+        for keyword in (keywords or [])
         if isinstance(keyword, str) and keyword
     ]
 
@@ -242,7 +261,10 @@ def extract_pdf_text_ocr(
 
             page_started = time.perf_counter()
 
+            # ------------------------------------------------
             # PDFページを画像化
+            # ------------------------------------------------
+
             render_started = time.perf_counter()
 
             pix = page.get_pixmap(
@@ -252,16 +274,24 @@ def extract_pdf_text_ocr(
 
             image_bytes = pix.tobytes("png")
 
-            render_seconds = time.perf_counter() - render_started
+            render_seconds = (
+                time.perf_counter() - render_started
+            )
 
+            # ------------------------------------------------
             # OCR要求をキューに登録
+            # ------------------------------------------------
+
             ocr_result, ocr_seconds, wait_seconds = _submit_ocr(
                 image_bytes,
                 path.name,
                 page_number
             )
 
+            # ------------------------------------------------
             # OCR結果を文字列化
+            # ------------------------------------------------
+
             page_text = []
 
             if ocr_result is not None and ocr_result.txts:
@@ -276,7 +306,9 @@ def extract_pdf_text_ocr(
 
             processed_pages += 1
 
-            page_seconds = time.perf_counter() - page_started
+            page_seconds = (
+                time.perf_counter() - page_started
+            )
 
             logging.info(
                 "OCRページ処理時間: %s / %dページ目 / "
@@ -292,7 +324,10 @@ def extract_pdf_text_ocr(
                 page_seconds
             )
 
-            # 全キーワードが見つかったか確認
+            # ------------------------------------------------
+            # OR条件：いずれかのキーワードが見つかったら終了
+            # ------------------------------------------------
+
             if search_keywords:
 
                 accumulated_text = "\n".join(results)
@@ -303,14 +338,14 @@ def extract_pdf_text_ocr(
                     if keyword in accumulated_text
                 ]
 
-                if len(found_keywords) == len(search_keywords):
+                if found_keywords:
 
                     total_seconds = (
                         time.perf_counter() - total_started
                     )
 
                     logging.info(
-                        "OCR途中終了（全キーワード検出）: %s / "
+                        "OCR途中終了（キーワード検出）: %s / "
                         "%dページ処理 / 検出=%s / 合計=%.2f秒",
                         path.name,
                         processed_pages,
@@ -319,6 +354,10 @@ def extract_pdf_text_ocr(
                     )
 
                     return "\n".join(results)
+
+    # --------------------------------------------------------
+    # 全ページ処理完了
+    # --------------------------------------------------------
 
     total_seconds = time.perf_counter() - total_started
 

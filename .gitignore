@@ -24,6 +24,9 @@ __pycache__/
 /Logs/*
 !/Logs/.gitkeep
 
+/Input2/
+/Processed/
+
 # ログファイル
 *.log
 Logs/*

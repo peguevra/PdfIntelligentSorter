@@ -25,7 +25,6 @@ def setup_logging():
     logger = logging.getLogger()
     logger.setLevel(logging.INFO)
 
-    # 多重登録を防止
     if logger.handlers:
         return
 
@@ -34,7 +33,6 @@ def setup_logging():
         datefmt="%Y-%m-%d %H:%M:%S"
     )
 
-    # ファイル出力
     file_handler = RotatingFileHandler(
         LOG_DIR / "pdf_sorter.log",
         maxBytes=5 * 1024 * 1024,
@@ -43,7 +41,6 @@ def setup_logging():
     )
     file_handler.setFormatter(formatter)
 
-    # コンソール出力
     console_handler = logging.StreamHandler()
     console_handler.setFormatter(formatter)
 
@@ -91,14 +88,47 @@ def load_config() -> dict:
     if not keywords:
         raise ValueError("有効な検索文字列がありません。")
 
-    watch_folder = config.get("watch_folder", "Input")
+    watch_folders = config.get("watch_folders")
+
+    if not isinstance(watch_folders, list) or not watch_folders:
+        raise ValueError(
+            "watch_foldersには1つ以上の監視フォルダを設定してください。"
+        )
+
+    watch_dirs = []
+
+    for folder in watch_folders:
+        if not isinstance(folder, str) or not folder.strip():
+            raise ValueError(
+                "watch_foldersの各項目には有効なフォルダパスを指定してください。"
+            )
+
+        watch_dirs.append(resolve_folder(folder))
+
+    # 重複した監視フォルダを除外
+    unique_watch_dirs = []
+    seen_paths = set()
+
+    for folder in watch_dirs:
+        key = str(folder).casefold()
+
+        if key not in seen_paths:
+            seen_paths.add(key)
+            unique_watch_dirs.append(folder)
+
+    watch_dirs = unique_watch_dirs
+
+    processed_folder = config.get("processed_folder", "Processed")
     output_folder = config.get("output_folder", "Output")
 
-    if not isinstance(watch_folder, str) or not watch_folder.strip():
-        raise ValueError("watch_folderの設定が正しくありません。")
+    if not isinstance(processed_folder, str) or not processed_folder.strip():
+        raise ValueError("processed_folderの設定が正しくありません。")
 
     if not isinstance(output_folder, str) or not output_folder.strip():
         raise ValueError("output_folderの設定が正しくありません。")
+
+    processed_dir = resolve_folder(processed_folder)
+    output_dir = resolve_folder(output_folder)
 
     min_text_length = config.get("min_text_length", 10)
 
@@ -122,17 +152,19 @@ def load_config() -> dict:
             "file_stable_secondsは1以上にしてください。"
         )
 
-    watch_dir = resolve_folder(watch_folder)
-    output_dir = resolve_folder(output_folder)
+    # 各フォルダの重複・競合を防止
+    all_dirs = watch_dirs + [processed_dir, output_dir]
+    normalized_dirs = [str(path).casefold() for path in all_dirs]
 
-    if watch_dir == output_dir:
+    if len(normalized_dirs) != len(set(normalized_dirs)):
         raise ValueError(
-            "監視対象フォルダと出力先フォルダを同じ場所にはできません。"
+            "Input・Processed・Outputの各フォルダは別々の場所にしてください。"
         )
 
     return {
         "keywords": keywords,
-        "watch_dir": watch_dir,
+        "watch_dirs": watch_dirs,
+        "processed_dir": processed_dir,
         "output_dir": output_dir,
         "min_text_length": min_text_length,
         "stable_seconds": stable_seconds
@@ -186,7 +218,6 @@ def process_pdf(
     logging.info("PDF処理開始: %s", pdf_path.name)
 
     try:
-        # コピー先に同名ファイルがある場合
         if is_duplicate(pdf_path, output_dir):
             print("スキップ: Outputに同名ファイルがあります。")
             logging.info(
@@ -195,14 +226,13 @@ def process_pdf(
             )
             return
 
-        # PDF読み取り
         text = read_pdf(
             pdf_path,
             min_text_length,
             keywords
         )
 
-        # キーワード検索
+        # OR条件：いずれか1つのキーワードが含まれていれば対象
         found_keywords = [
             keyword
             for keyword in keywords
@@ -211,13 +241,9 @@ def process_pdf(
 
         if not found_keywords:
             print("該当する文字列はありません。")
-            logging.info(
-                "該当なし: %s",
-                pdf_path.name
-            )
+            logging.info("該当なし: %s", pdf_path.name)
             return
 
-        # コピー直前に再確認
         if is_duplicate(pdf_path, output_dir):
             print("スキップ: コピー先に同名ファイルが作成されました。")
             logging.info(
@@ -226,7 +252,6 @@ def process_pdf(
             )
             return
 
-        # コピー
         destination = output_dir / pdf_path.name
         shutil.copy2(pdf_path, destination)
 
@@ -239,19 +264,101 @@ def process_pdf(
             ", ".join(found_keywords)
         )
 
-        # コピー成功通知
         notify_success(pdf_path.name)
 
-    except Exception as e:
-        print(f"PDF処理エラー: {pdf_path.name} / {e}")
+    except Exception:
+        print(f"PDF処理エラー: {pdf_path.name}")
+        logging.exception("PDF処理エラー: %s", pdf_path.name)
+        notify_error(pdf_path.name)
 
-        logging.exception(
-            "PDF処理エラー: %s",
-            pdf_path.name
+
+def process_processed_file(
+    processed_path: Path,
+    watch_dirs: list[Path]
+):
+    """
+    Processedに追加されたファイルと同名のファイルを
+    全Inputフォルダから削除する。
+
+    Processed側のファイル自体は削除しない。
+    """
+
+    logging.info(
+        "Processedファイル検知: %s",
+        processed_path.name
+    )
+
+    print()
+    print("=" * 60)
+    print(f"Processed検知: {processed_path.name}")
+    print("=" * 60)
+
+    deleted_count = 0
+    found_count = 0
+
+    target_name = processed_path.name.casefold()
+
+    for watch_dir in watch_dirs:
+        try:
+            if not watch_dir.exists():
+                logging.warning(
+                    "削除検索スキップ（フォルダなし）: %s",
+                    watch_dir
+                )
+                continue
+
+            # 直下のみ検索。サブフォルダは対象外。
+            for source_path in watch_dir.iterdir():
+
+                if not source_path.is_file():
+                    continue
+
+                if source_path.name.casefold() != target_name:
+                    continue
+
+                found_count += 1
+
+                try:
+                    source_path.unlink()
+                    deleted_count += 1
+
+                    logging.info(
+                        "同名ファイル削除成功: %s",
+                        source_path
+                    )
+
+                    print(f"削除: {source_path}")
+
+                except Exception:
+                    logging.exception(
+                        "同名ファイル削除失敗: %s",
+                        source_path
+                    )
+
+        except Exception:
+            logging.exception(
+                "削除検索エラー: %s",
+                watch_dir
+            )
+
+    if found_count == 0:
+        logging.info(
+            "同名ファイルなし: %s",
+            processed_path.name
+        )
+        print("同名ファイルは見つかりませんでした。")
+
+    else:
+        logging.info(
+            "Processed処理完了: %s / 検出=%d件 / 削除=%d件",
+            processed_path.name,
+            found_count,
+            deleted_count
         )
 
-        # エラー通知
-        notify_error(pdf_path.name)
+        print(
+            f"処理完了: 検出 {found_count}件 / 削除 {deleted_count}件"
+        )
 
 
 def main():
@@ -267,44 +374,60 @@ def main():
     try:
         config = load_config()
 
-    except Exception as e:
-        print(f"設定エラー: {e}")
+    except Exception:
+        print("設定エラーが発生しました。")
         logging.exception("設定エラー")
         return
 
     keywords = config["keywords"]
-    watch_dir = config["watch_dir"]
+    watch_dirs = config["watch_dirs"]
+    processed_dir = config["processed_dir"]
     output_dir = config["output_dir"]
     min_text_length = config["min_text_length"]
     stable_seconds = config["stable_seconds"]
 
     print(f"検索対象: {', '.join(keywords)}")
-    print(f"監視対象: {watch_dir}")
-    print(f"出力先: {output_dir}")
 
     logging.info("検索対象: %s", ", ".join(keywords))
-    logging.info("監視対象: %s", watch_dir)
+
+    for watch_dir in watch_dirs:
+        print(f"監視対象: {watch_dir}")
+        logging.info("監視対象: %s", watch_dir)
+
+    print(f"Processed: {processed_dir}")
+    print(f"出力先: {output_dir}")
+
+    logging.info("Processed: %s", processed_dir)
     logging.info("出力先: %s", output_dir)
 
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
+        processed_dir.mkdir(parents=True, exist_ok=True)
 
     except Exception:
-        logging.exception("出力先フォルダ作成エラー")
-        print("出力先フォルダを作成できませんでした。")
+        logging.exception("フォルダ作成エラー")
+        print("必要なフォルダを作成できませんでした。")
         return
 
-    if not watch_dir.exists():
-        print(f"監視対象フォルダが存在しません: {watch_dir}")
-        logging.error("監視対象フォルダが存在しません: %s", watch_dir)
-        return
+    for watch_dir in watch_dirs:
 
-    if not watch_dir.is_dir():
-        print(f"監視対象がフォルダではありません: {watch_dir}")
-        logging.error("監視対象がフォルダではありません: %s", watch_dir)
-        return
+        if not watch_dir.exists():
+            print(f"監視対象フォルダが存在しません: {watch_dir}")
+            logging.error(
+                "監視対象フォルダが存在しません: %s",
+                watch_dir
+            )
+            return
 
-    def callback(pdf_path: Path):
+        if not watch_dir.is_dir():
+            print(f"監視対象がフォルダではありません: {watch_dir}")
+            logging.error(
+                "監視対象がフォルダではありません: %s",
+                watch_dir
+            )
+            return
+
+    def pdf_callback(pdf_path: Path):
         process_pdf(
             pdf_path,
             keywords,
@@ -312,10 +435,18 @@ def main():
             min_text_length
         )
 
+    def processed_callback(processed_path: Path):
+        process_processed_file(
+            processed_path,
+            watch_dirs
+        )
+
     try:
         start_watching(
-            watch_dir,
-            callback,
+            watch_dirs,
+            processed_dir,
+            pdf_callback,
+            processed_callback,
             stable_seconds
         )
 
